@@ -163,7 +163,10 @@ MIT License (see LICENSE). Copyright (c) 2026 Daisuke Nakayama.
 
 Version and citation
 --------------------
-v1.0.0. If you use this software, please cite the accompanying paper:
+v1.0.0, archived on Zenodo: https://doi.org/10.5281/zenodo.24938482
+Source: https://github.com/nakayamadaisuke199/cubesat-patch-coverage
+
+If you use this software, please cite the accompanying paper:
 D. Nakayama, "Coverage-Driven Placement and Orientation of S-Band TT&C
 Patch Antennas on CubeSats," IEEE Journal on Miniaturization for Air and
 Space Systems (submitted).
