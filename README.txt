@@ -164,6 +164,7 @@ MIT License (see LICENSE). Copyright (c) 2026 Daisuke Nakayama.
 Version and citation
 --------------------
 v1.0.0, archived on Zenodo: https://doi.org/10.5281/zenodo.24938482
+All versions (resolves to the latest): https://doi.org/10.5281/zenodo.24938481
 Source: https://github.com/nakayamadaisuke199/cubesat-patch-coverage
 
 If you use this software, please cite the accompanying paper:
