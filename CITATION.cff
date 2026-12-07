@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "cubesat-patch-coverage"
+version: 1.0.0
+license: MIT
+abstract: "Fast finite-ground prediction of RHCP patterns and spherical coverage (CRCA) for one or two circularly polarized patch antennas on a CubeSat."
+authors:
+  - family-names: Nakayama
+    given-names: Daisuke
+    affiliation: Kyushu Institute of Technology
+    email: nakayama@ele.kyutech.ac.jp

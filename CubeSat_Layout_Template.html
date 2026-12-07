@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CubeSat antenna layout</title>
+<style>
+  :root { color-scheme: light dark; font: 16px system-ui, sans-serif; }
+  body { max-width: 1100px; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.45rem; margin: 0 0 .25rem; }
+  p { margin: .35rem 0 .8rem; }
+  canvas { width: 100%; height: min(60vh, 500px); min-height: 300px;
+           display: block; background: #eff4f8; border-radius: 10px; cursor: grab; touch-action: none; }
+  canvas:active { cursor: grabbing; }
+  #controls { display: flex; gap: .55rem; flex-wrap: wrap; align-items: center; margin: .8rem 0; }
+  button { font: inherit; padding: .35rem .65rem; }
+  select { font: inherit; }
+  #views { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  #views.linked { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  figure { margin: 0; min-width: 0; }
+  figcaption { font-weight: 650; margin-bottom: .4rem; }
+  @media (max-width: 700px) {
+    #views.linked { grid-template-columns: minmax(0, 1fr); }
+    #views.linked canvas { height: 340px; }
+  }
+  #colorbar { display: flex; align-items: center; gap: .55rem; margin: .6rem 0; }
+  #gradient { height: .65rem; width: min(60vw, 320px); border-radius: 4px; }
+  [hidden] { display: none !important; }
+  li { margin: .32rem 0; }
+</style>
+<h1 id="title">CubeSat antenna layout</h1>
+<p id="dimensions"></p>
+<p id="polarization-control" hidden>
+  <label for="polarization">Polarization</label>
+  <select id="polarization"><option value="0">RHCP</option><option value="1">LHCP</option></select>
+</p>
+<div id="views">
+  <figure id="structure-pane" hidden>
+    <figcaption>Spacecraft and antenna locations</figcaption>
+    <canvas id="structure-viewer" tabindex="0" aria-label="Linked CubeSat body and antenna layout"></canvas>
+  </figure>
+  <figure>
+    <figcaption id="pattern-caption" hidden>Radiation pattern</figcaption>
+    <canvas id="viewer" tabindex="0" aria-label="Rotatable CubeSat body and antenna layout"></canvas>
+  </figure>
+</div>
+<div id="colorbar" aria-label="Partial directivity in dBic" hidden>
+  <span id="minimum"></span><div id="gradient"></div><span id="maximum"></span>
+</div>
+<div id="controls">
+  <button id="reset" type="button">Reset view</button>
+  <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+  <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+  <span>Drag or use arrow keys to rotate. Scroll or use the buttons to zoom.</span>
+</div>
+<ul id="positions" aria-label="Antenna mounting coordinates"></ul>
+<script id="model" type="application/json">__CUBESAT_MODEL__</script>
+<script>
+  "use strict";
+  const model = JSON.parse(document.getElementById("model").textContent);
+  const canvas = document.getElementById("viewer");
+  const structureCanvas = document.getElementById("structure-viewer");
+  const palette = [{board: "#64b5e7", patch: "#174b75"}, {board: "#f4b366", patch: "#874015"}];
+  const radiation = model.radiation;
+  const bodyDiameter = Math.hypot(...model.dimensions_mm);
+  const dot = (left, right) => left.reduce((sum, value, index) => sum + value * right[index], 0);
+  let azimuth = -.85;
+  let elevation = .55;
+  let zoom = 1;
+  let dragging = null;
+  let queued = false;
+  let polarization = 0;
+  let patternVertices = [];
+  let triangleColors = [];
+
+  function selectPattern(index) {
+    polarization = index;
+    const levels = radiation.levels_dbic[index];
+    const normalize = level => Math.max(0, Math.min(1,
+      (level - radiation.floor) / (radiation.peak - radiation.floor)));
+    patternVertices = radiation.rays.map((ray, point) => {
+      const radius = .05 + .95 * normalize(levels[point]);
+      return ray.map(value => value * radius);
+    });
+    triangleColors = radiation.triangles.map(indices => {
+      const mean = indices.reduce((sum, vertex) => sum + levels[vertex], 0) / 3;
+      return radiation.palette[Math.round(255 * normalize(mean))];
+    });
+    const g90 = radiation.g90_dbic[polarization];
+    document.getElementById("dimensions").textContent =
+      radiation.polarizations[polarization] + " G90: " + (g90 === null ? "−∞" : g90.toFixed(2))
+      + " dBic · shared scale (35 dB)";
+  }
+
+  if (radiation) {
+    document.title = "CubeSat layout and radiation pattern";
+    document.getElementById("title").textContent = document.title;
+    canvas.setAttribute("aria-label", "Rotatable 3D circular-polarization radiation pattern");
+    document.getElementById("polarization-control").hidden = false;
+    document.getElementById("structure-pane").hidden = false;
+    document.getElementById("pattern-caption").hidden = false;
+    document.getElementById("views").classList.add("linked");
+    document.getElementById("colorbar").hidden = false;
+    document.getElementById("minimum").textContent = radiation.floor.toFixed(1) + " dBic";
+    document.getElementById("maximum").textContent = radiation.peak.toFixed(1) + " dBic";
+    const stops = radiation.palette.filter((_, index) => index % 32 === 0 || index === 255);
+    document.getElementById("gradient").style.background = "linear-gradient(90deg," + stops.join(",") + ")";
+    document.getElementById("polarization").addEventListener("change", event => {
+      selectPattern(Number(event.target.value));
+      scheduleDraw();
+    });
+    selectPattern(Number(document.getElementById("polarization").value));
+  } else {
+    document.getElementById("dimensions").textContent = model.dimensions_mm.join(" × ") + " mm (X × Y × Z)"
+      + " · board " + model.board_size_mm.join(" × ") + " mm"
+      + " · radiator " + model.radiator_size_mm.map(value => Number(value.toFixed(2))).join(" × ") + " mm";
+  }
+  for (const antenna of model.antennas) {
+    const item = document.createElement("li");
+    item.textContent = antenna.label + " · " + antenna.face + " face · local (u, v) = ("
+      + antenna.uv_mm.join(", ") + ") mm · body (X, Y, Z) = (" + antenna.center_mm.join(", ") + ") mm";
+    document.getElementById("positions").append(item);
+  }
+
+  function drawPattern(ctx, camera, project) {
+    const projected = patternVertices.map(project);
+    const depths = patternVertices.map(point => dot(point, camera));
+    const visible = [];
+    for (const [index, [first, second, third]] of radiation.triangles.entries()) {
+      const [ax, ay] = projected[first], [bx, by] = projected[second], [cx, cy] = projected[third];
+      if ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax) < 0) {
+        visible.push([depths[first] + depths[second] + depths[third], index, ax, ay, bx, by, cx, cy]);
+      }
+    }
+    visible.sort((left, right) => left[0] - right[0]);
+    for (const [, index, ax, ay, bx, by, cx, cy] of visible) {
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.lineTo(cx, cy);
+      ctx.closePath();
+      ctx.fillStyle = triangleColors[index];
+      ctx.fill();
+      ctx.strokeStyle = triangleColors[index];
+      ctx.lineWidth = .55;
+      ctx.stroke();
+    }
+  }
+
+  function drawScene(surface, showPattern) {
+    const ctx = surface.getContext("2d");
+    const width = surface.clientWidth;
+    const height = surface.clientHeight;
+    const pixelRatio = window.devicePixelRatio || 1;
+    surface.width = Math.round(width * pixelRatio);
+    surface.height = Math.round(height * pixelRatio);
+    ctx.scale(pixelRatio, pixelRatio);
+    ctx.lineWidth = 1;
+    const ca = Math.cos(azimuth), sa = Math.sin(azimuth);
+    const ce = Math.cos(elevation), se = Math.sin(elevation);
+    const camera = [ce * ca, ce * sa, se];
+    const right = [-sa, ca, 0];
+    const up = [-se * ca, -se * sa, ce];
+    const scale = Math.min(width, height) * .82 * zoom / (showPattern ? 2 : bodyDiameter);
+    const project = point => [width / 2 + dot(point, right) * scale,
+                              height / 2 - dot(point, up) * scale];
+
+    function polygon(vertices, fill, stroke) {
+      ctx.beginPath();
+      for (const [index, vertex] of vertices.entries()) {
+        const point = project(vertex);
+        if (index === 0) ctx.moveTo(...point);
+        else ctx.lineTo(...point);
+      }
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.strokeStyle = stroke;
+      ctx.stroke();
+    }
+    function text(label, point, color) {
+      ctx.fillStyle = color;
+      ctx.font = "bold 13px system-ui";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, ...point);
+    }
+    if (showPattern) drawPattern(ctx, camera, project);
+    for (const panel of showPattern ? [] : model.panels) {
+      const facing = dot(panel.normal, camera);
+      if (facing > 0) polygon(panel.vertices, "hsl(213 19% " + (65 + 20 * facing) + "%)", "#657789");
+    }
+    for (const [index, antenna] of (showPattern ? [] : model.antennas).entries()) {
+      if (dot(antenna.normal, camera) <= 0) continue;
+      const colors = palette[index];
+      polygon(antenna.board, colors.board, colors.patch);
+      polygon(antenna.radiator, colors.patch, colors.patch);
+      const center = antenna.radiator.reduce(
+        (sum, vertex) => sum.map((value, axis) => value + vertex[axis] / 4), [0, 0, 0]);
+      text(antenna.label, project(center), "#fff");
+    }
+    const origin = [55, height - 55];
+    for (const [index, label] of ["+X", "+Y", "+Z"].entries()) {
+      const end = [origin[0] + 30 * right[index], origin[1] - 30 * up[index]];
+      const color = ["#99333f", "#116749", "#28549a"][index];
+      ctx.beginPath();
+      ctx.moveTo(...origin);
+      ctx.lineTo(...end);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      text(label, [origin[0] + 42 * right[index], origin[1] - 42 * up[index]], color);
+    }
+  }
+
+  function draw() {
+    if (radiation) drawScene(structureCanvas, false);
+    drawScene(canvas, Boolean(radiation));
+  }
+
+  function scheduleDraw() {
+    if (queued) return;
+    queued = true;
+    window.requestAnimationFrame(() => {
+      queued = false;
+      draw();
+    });
+  }
+  function rotate(horizontal, vertical) {
+    azimuth += horizontal;
+    elevation = Math.max(-1.55, Math.min(1.55, elevation + vertical));
+    scheduleDraw();
+  }
+  function changeZoom(factor) {
+    zoom = Math.max(.45, Math.min(3, zoom * factor));
+    scheduleDraw();
+  }
+  for (const surface of radiation ? [structureCanvas, canvas] : [canvas]) {
+    surface.addEventListener("pointerdown", event => {
+      dragging = [event.clientX, event.clientY];
+      surface.setPointerCapture(event.pointerId);
+    });
+    surface.addEventListener("pointermove", event => {
+      if (!dragging) return;
+      rotate((event.clientX - dragging[0]) * .009, (event.clientY - dragging[1]) * .009);
+      dragging = [event.clientX, event.clientY];
+    });
+    for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) {
+      surface.addEventListener(name, () => { dragging = null; });
+    }
+    surface.addEventListener("wheel", event => {
+      event.preventDefault();
+      changeZoom(Math.exp(-event.deltaY * .0015));
+    }, {passive: false});
+    surface.addEventListener("keydown", event => {
+      const rotation = {ArrowLeft: [-.12, 0], ArrowRight: [.12, 0],
+                        ArrowUp: [0, -.12], ArrowDown: [0, .12]}[event.key];
+      if (!rotation) return;
+      event.preventDefault();
+      rotate(...rotation);
+    });
+  }
+  document.getElementById("zoom-in").onclick = () => changeZoom(1.2);
+  document.getElementById("zoom-out").onclick = () => changeZoom(1 / 1.2);
+  document.getElementById("reset").onclick = () => {
+    azimuth = -.85;
+    elevation = .55;
+    zoom = 1;
+    scheduleDraw();
+  };
+  window.addEventListener("resize", scheduleDraw);
+  draw();
+</script>
+</html>
